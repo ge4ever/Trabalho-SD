@@ -1,8 +1,9 @@
-grpcio
-grpcio-tools
-protobuf
-flask
-requests
-PyJWT
-psycopg2-binary
-pytest
+grpcio>=1.64.0
+grpcio-tools>=1.64.0
+protobuf>=5.26.0
+flask>=3.0.0
+gunicorn>=22.0.0
+requests>=2.31.0
+PyJWT>=2.8.0
+psycopg2-binary>=2.9.9
+pytest>=8.0.0

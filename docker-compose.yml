@@ -1,0 +1,107 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sd-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-banco_sd}
+      POSTGRES_USER: ${DB_USER:-sd_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-Sistemas#26}
+    ports:
+      - "5433:5432"
+    volumes:
+      - pg16data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-sd_user} -d ${DB_NAME:-banco_sd}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  account-service:
+    build:
+      context: .
+      dockerfile: account-service/Dockerfile
+    container_name: sd-account-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: "8080"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-banco_sd}
+      DB_USER: ${DB_USER:-sd_user}
+      DB_PASSWORD: ${DB_PASSWORD:-Sistemas#26}
+    ports:
+      - "50052:8080"
+
+  pix-service:
+    build:
+      context: .
+      dockerfile: pix-service/Dockerfile
+    container_name: sd-pix-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      account-service:
+        condition: service_started
+    environment:
+      PORT: "8080"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-banco_sd}
+      DB_USER: ${DB_USER:-sd_user}
+      DB_PASSWORD: ${DB_PASSWORD:-Sistemas#26}
+      ACCOUNT_SERVICE_HOST: account-service:8080
+      GRPC_MAX_ATTEMPTS: "3"
+      GRPC_INITIAL_BACKOFF_MS: "350"
+      CB_FAILURE_THRESHOLD: "3"
+      CB_RECOVERY_TIMEOUT_SEC: "15"
+    ports:
+      - "50053:8080"
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    container_name: sd-api-gateway
+    restart: unless-stopped
+    depends_on:
+      account-service:
+        condition: service_started
+      pix-service:
+        condition: service_started
+    environment:
+      PORT: "8080"
+      JWT_SECRET: ${JWT_SECRET:-segredo-container-local-banco-sd-ufg-2026}
+      ACCOUNT_SERVICE_HOST: account-service:8080
+      PIX_SERVICE_HOST: pix-service:8080
+      CORS_ORIGINS: "*"
+      GRPC_MAX_ATTEMPTS: "3"
+      GRPC_INITIAL_BACKOFF_MS: "350"
+      CB_FAILURE_THRESHOLD: "3"
+      CB_RECOVERY_TIMEOUT_SEC: "15"
+    ports:
+      - "50051:8080"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: sd-frontend
+    restart: unless-stopped
+    depends_on:
+      api-gateway:
+        condition: service_started
+    environment:
+      PORT: "8080"
+      API_GATEWAY_URL: ${API_GATEWAY_URL:-http://localhost:50051}
+    ports:
+      - "3000:8080"
+      - "8080:8080"
+
+volumes:
+  pg16data:

@@ -4,6 +4,13 @@
  * Integração completa com API Gateway REST, Segurança JWT, Conta Admin e Tratamento 401
  */
 
+// URL dinâmica do API Gateway (configurada via variável de ambiente no Cloud Run)
+const API_BASE = ((window.APP_CONFIG && window.APP_CONFIG.API_GATEWAY_URL) || "").replace(/\/+$/, "");
+
+function apiUrl(path) {
+  return `${API_BASE}${path}`;
+}
+
 // Estado global da aplicação
 const state = {
   activeKey: "alice@pix.local",
@@ -168,7 +175,7 @@ async function handleLoginSubmit(e) {
   }
 
   try {
-    const res = await fetch("/auth/login", {
+    const res = await fetch(apiUrl("/auth/login"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -181,6 +188,8 @@ async function handleLoginSubmit(e) {
 
     if (res.status === 401) {
       // Demonstração visual do erro 401 Unauthorized
+      const errBadge = errorAlert?.querySelector(".error-badge");
+      if (errBadge) errBadge.textContent = "HTTP 401 Unauthorized";
       if (errorAlert && errorMsg) {
         errorMsg.textContent = data.mensagem || "Credenciais inválidas para a chave informada.";
         errorAlert.style.display = "block";
@@ -188,6 +197,21 @@ async function handleLoginSubmit(e) {
       if (jwtBadge) {
         jwtBadge.textContent = "401 Não Autorizado ⚠️";
         jwtBadge.style.color = "#dc2626";
+      }
+      return;
+    }
+
+    if (res.status === 503) {
+      const errBadge = errorAlert?.querySelector(".error-badge");
+      if (errBadge) errBadge.textContent = `HTTP 503 Resiliência (${data.erro_tipo || "Service Unavailable"})`;
+      if (errorAlert && errorMsg) {
+        const cbState = data.resiliencia?.state ? ` [Circuit Breaker: ${data.resiliencia.state}]` : "";
+        errorMsg.textContent = `${data.mensagem || "Serviço temporariamente indisponível."}${cbState}`;
+        errorAlert.style.display = "block";
+      }
+      if (jwtBadge) {
+        jwtBadge.textContent = "503 Serviço Indisponível 🛡️";
+        jwtBadge.style.color = "#d97706";
       }
       return;
     }
@@ -237,7 +261,7 @@ async function authFetch(url, options = {}) {
     options.headers["Authorization"] = `Bearer ${state.token}`;
   }
 
-  let res = await fetch(url, options);
+  let res = await fetch(apiUrl(url), options);
 
   if (res.status === 401) {
     console.warn("[AUTH] Requisição rejeitada com 401 na borda pelo API Gateway.");
@@ -491,6 +515,28 @@ function showReceiptModal(data, recipient, amount, statusCode = 200) {
     `;
     statusTitle.textContent = "401 Unauthorized (Barrado na Borda)";
     statusMsg.textContent = "O API Gateway interceptou a requisição e bloqueou o acesso antes de acionar os microsserviços.";
+  } else if (statusCode === 403) {
+    iconCircle.className = "receipt-icon-circle error";
+    iconCircle.innerHTML = `
+      <svg viewBox="0 0 24 24">
+        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+        <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+      </svg>
+    `;
+    statusTitle.textContent = "403 Forbidden (Proteção de Conta JWT)";
+    statusMsg.textContent = data.mensagem || "O API Gateway bloqueou a tentativa de operar em conta de terceiro.";
+  } else if (statusCode === 503) {
+    iconCircle.className = "receipt-icon-circle error";
+    iconCircle.innerHTML = `
+      <svg viewBox="0 0 24 24">
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+        <line x1="12" y1="9" x2="12" y2="13"/>
+        <line x1="12" y1="17" x2="12.01" y2="17"/>
+      </svg>
+    `;
+    const cbState = data.resiliencia?.state ? ` • Circuit Breaker: ${data.resiliencia.state}` : "";
+    statusTitle.textContent = "503 Tolerância a Falhas Acionada";
+    statusMsg.textContent = `${data.mensagem || "Microsserviço indisponível após retries automáticos."}${cbState}`;
   } else {
     iconCircle.className = "receipt-icon-circle error";
     iconCircle.innerHTML = `
@@ -504,7 +550,14 @@ function showReceiptModal(data, recipient, amount, statusCode = 200) {
 
   if (rId) rId.textContent = data.transacao_id || "-";
   if (rStatusCode) {
-    rStatusCode.textContent = `${statusCode} ${statusCode === 201 ? "Created" : statusCode === 400 ? "Bad Request" : statusCode === 401 ? "Unauthorized" : "Error"}`;
+    const statusLabels = {
+      201: "Created",
+      400: "Bad Request",
+      401: "Unauthorized",
+      403: "Forbidden",
+      503: "Service Unavailable",
+    };
+    rStatusCode.textContent = `${statusCode} ${statusLabels[statusCode] || "Error"}`;
   }
   rValor.textContent = formatCurrency(amount);
   rDest.textContent = recipient;
