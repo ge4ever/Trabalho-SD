@@ -113,54 +113,129 @@ Trabalho-SD/
 ├── proto/pix.proto           # Contrato Protocol Buffers v3
 ├── scripts/                  # Automação GCP (Artifact Registry, Cloud Run e remoção de VMs)
 ├── tests/test_flow.py        # Suíte de 14 testes automatizados (segurança e resiliência)
+├── cloudbuild.yaml           # Pipeline paralelo do Google Cloud Build para as 4 imagens
 └── docker-compose.yml        # Orquestração local completa em containers
 ```
 
 ---
 
-## 5. Como Implantar no Google Cloud Platform (GCP)
+## 5. Guia Completo para Implantar na Sua Própria Conta GCP (via Cloud Shell)
 
-Todo o processo pode ser executado diretamente pelo **Google Cloud Shell** no navegador (que já possui `gcloud` e `docker` pré-configurados):
+Se você é integrante do grupo ou colega com um ambiente parecido (conta estudantil `@discente.ufg.br`, instância Cloud SQL da etapa anterior possivelmente pausada e VMs antigas `vm1/vm2/vm3` criadas na Etapa 2), siga este passo a passo direto no **Google Cloud Shell** (sem instalar nada no seu PC):
 
-### Passo 1: Preparar o Cloud SQL (PostgreSQL)
-1. Certifique-se de possuir uma instância PostgreSQL ativa no **Cloud SQL** com:
-   - Banco de dados criado: `banco_sd`
-   - Usuário configurado: `sd_user` (anote a senha definida)
-2. Na página **Visão geral** da instância no Cloud SQL, copie o **Nome da conexão da instância** (`INSTANCE_CONNECTION_NAME`, no formato `projeto:regiao:instancia`).
-   *(Os schemas `account_svc` e `pix_svc`, tabelas e contas iniciais com hash são criados automaticamente na subida dos serviços ou via `python database/migrate.py`).*
+### Passo 1: Abrir o Cloud Shell e Descobrir os Dados do Seu Projeto
+1. Acesse https://console.cloud.google.com e selecione o seu projeto no topo da tela.
+2. Clique no ícone **`>_`** (**Ativar o Cloud Shell**) no canto superior direito (clique em *Autorizar* se solicitado).
+3. Rode este diagnóstico para ver o seu `PROJECT_ID`, o nome/status da sua instância Cloud SQL e as VMs existentes:
 
-### Passo 2: Clonar o Repositório e Definir Variáveis no Cloud Shell
 ```bash
-git clone https://github.com/ge4ever/Trabalho-SD.git
-cd Trabalho-SD
+export PROJECT_ID="$(gcloud config get-value project)"
+echo "Meu PROJECT_ID: $PROJECT_ID"
+
+gcloud sql instances list --format="table(name,region,databaseVersion,state,connectionName)"
+gcloud compute instances list
+```
+
+---
+
+### Passo 2: Excluir as VMs Antigas da Etapa 2 (Obrigatório na Avaliação)
+O trabalho exige que **nenhuma VM clássica (Compute Engine)** permaneça ativa (além de economizar créditos de disco):
+
+```bash
+# Exemplo caso suas VMs se chamem vm1, vm2, vm3 na zona us-central1-a (ajuste se a zona for outra):
+gcloud compute instances delete vm1 vm2 vm3 --zone=us-central1-a --quiet
+```
+*(Ou execute `./scripts/decommission_vms.sh` após clonar o repositório no Passo 4, que detecta a zona e exclui qualquer VM automaticamente).*
+
+---
+
+### Passo 3: Ligar e Configurar o Banco Cloud SQL (PostgreSQL)
+
+- **Caso A — Você JÁ TEM uma instância Cloud SQL da etapa anterior (ex.: `dbpix` ou similar):**
+  Defina abaixo o nome e a região que apareceram no `gcloud sql instances list` do Passo 1. Se ela estiver `STOPPED`, o comando já a religa automaticamente:
+
+  ```bash
+  export SQL_INSTANCE="dbpix"        # <-- troque pelo NAME da sua instância Cloud SQL
+  export REGION="us-central1"        # <-- troque pela REGION da sua instância Cloud SQL
+
+  # Liga a instância caso esteja pausada (leva ~2 a 3 min)
+  gcloud sql instances patch "$SQL_INSTANCE" --activation-policy=ALWAYS
+  ```
+
+- **Caso B — Você NÃO TEM nenhuma instância Cloud SQL ainda (criar do zero):**
+  ```bash
+  export SQL_INSTANCE="dbpix"
+  export REGION="us-central1"
+
+  gcloud sql instances create "$SQL_INSTANCE" \
+    --database-version=POSTGRES_16 \
+    --edition=ENTERPRISE \
+    --tier=db-f1-micro \
+    --region="$REGION"
+  ```
+
+Agora crie o banco `banco_sd` e defina a senha do superusuário `postgres`:
+
+> [!IMPORTANT]
+> **Atenção à política de senha do Cloud SQL:** instâncias PostgreSQL recentes exigem **letra maiúscula + minúscula + número + caractere especial** (ex.: `'Sistemas#26'`). Use **aspas simples** ao redor da senha por causa do `#`!
+
+```bash
+gcloud sql databases create banco_sd --instance="$SQL_INSTANCE" || true
+
+export DB_PASSWORD='Sistemas#26'
+gcloud sql users set-password postgres --instance="$SQL_INSTANCE" --password="$DB_PASSWORD"
+```
+*(Os schemas isolados `account_svc` e `pix_svc`, as tabelas `contas` e `transacoes` e os usuários iniciais com hash `PBKDF2-SHA256` são criados automaticamente pelos microsserviços na primeira inicialização!)*
+
+---
+
+### Passo 4: Clonar o Repositório e Publicar as 4 Imagens no Artifact Registry
+
+> [!NOTE]
+> Contas estudantis no Cloud Shell bloqueiam `docker push` direto pela VM do terminal (`connection refused`). Por isso, nosso script `./scripts/build_and_push.sh` já utiliza o **Google Cloud Build (`cloudbuild.yaml`)**, que compila as **4 imagens *multi-stage* em paralelo** na rede interna do Google em ~1m45s!
+
+```bash
+rm -rf ~/Trabalho-SD
+git clone https://github.com/ge4ever/Trabalho-SD.git ~/Trabalho-SD
+cd ~/Trabalho-SD
 
 export PROJECT_ID="$(gcloud config get-value project)"
-export REGION="us-central1"
-export INSTANCE_CONNECTION_NAME="SEU_PROJETO:us-central1:SUA_INSTANCIA_SQL"
+export INSTANCE_CONNECTION_NAME="$(gcloud sql instances describe "$SQL_INSTANCE" --format='value(connectionName)')"
 export DB_NAME="banco_sd"
-export DB_USER="sd_user"
-export DB_PASSWORD="SUA_SENHA_DO_BANCO"
+export DB_USER="postgres"
 export JWT_SECRET="$(openssl rand -hex 32)"
-```
 
-### Passo 3: Desligar / Excluir VMs Clássicas do Compute Engine
-Garante que 100% da infraestrutura opere de forma serverless gerenciada:
-```bash
-./scripts/decommission_vms.sh
-```
-
-### Passo 4: Build Multi-Stage e Push para o Artifact Registry
-Cria o repositório `banco-sd-repo` e publica as 4 imagens otimizadas (`account-service`, `pix-service`, `api-gateway` e `frontend`):
-```bash
+# Habilita APIs, cria o Artifact Registry 'banco-sd-repo' e publica as 4 imagens via Cloud Build
 ./scripts/build_and_push.sh
 ```
 
-### Passo 5: Deploy Automatizado no Google Cloud Run
-Implanta os 4 serviços com `--min-instances=0` (*scale-to-zero*), `--cpu-boost` (aceleração de *Cold Start*), `--use-http2` nos microsserviços gRPC, conector nativo do Cloud SQL e variáveis de ambiente configuradas:
+---
+
+### Passo 5: Implantar os 4 Serviços no Google Cloud Run
+
 ```bash
 ./scripts/deploy_cloud_run.sh
 ```
-Ao final, o script exibirá no terminal a **tabela pronta com os 4 links públicos HTTPS** gerados pelo Cloud Run.
+
+**O que este script configura automaticamente para você:**
+1. Concede a permissão `roles/cloudsql.client` para a conta de serviço padrão do seu Cloud Run.
+2. Implanta `account-service` e `pix-service` com **`--use-http2`** (obrigatório para gRPC no Cloud Run), `--cpu-boost` (acelera o *Cold Start*), `--min-instances=0` (*scale-to-zero*) e túnel nativo do Cloud SQL.
+3. Implanta o `api-gateway` injetando automaticamente as URLs HTTPS do `account-service` e do `pix-service` via variáveis de ambiente.
+4. Implanta o `frontend` (Nginx Alpine) apontando para a URL HTTPS do seu `api-gateway`.
+5. Imprime no final a **tabela Markdown pronta com os 4 links públicos HTTPS** da sua conta para colar no relatório!
+
+---
+
+### Dica para Economizar Créditos do GCP até a Apresentação
+Os 4 serviços do **Cloud Run** têm `min-instances=0` (custo zero quando ninguém está acessando), mas o **Cloud SQL** cobra por hora enquanto fica ligado.
+- **Para pausar o banco após testar:**
+  ```bash
+  gcloud sql instances patch "$SQL_INSTANCE" --activation-policy=NEVER
+  ```
+- **Para religar ~15 minutos antes da apresentação:**
+  ```bash
+  gcloud sql instances patch "$SQL_INSTANCE" --activation-policy=ALWAYS
+  ```
 
 ---
 

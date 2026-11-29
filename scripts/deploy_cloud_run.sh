@@ -33,6 +33,13 @@ echo "======================================================================"
 echo " Implantando Arquitetura Serverless no Google Cloud Run (${REGION})"
 echo "======================================================================"
 
+echo "[0/4] Garantindo permissão IAM Cloud SQL Client para a conta do Cloud Run..."
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
+  --role="roles/cloudsql.client" \
+  --quiet >/dev/null || true
+
 # 1. Deploy AccountService (gRPC HTTP/2 + Cloud SQL)
 echo "[1/4] Implantando microsserviço 'account-service' (gRPC HTTP/2)..."
 gcloud run deploy account-service \
