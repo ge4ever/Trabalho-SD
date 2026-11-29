@@ -1,0 +1,54 @@
+# ==============================================================================
+# Google Cloud Build - Build Paralelo Multi-Stage e Publicação no Artifact Registry
+# Constrói simultaneamente os 4 componentes e publica no Google Artifact Registry
+# ==============================================================================
+steps:
+  - id: "build-account-service"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "-f"
+      - "account-service/Dockerfile"
+      - "-t"
+      - "${_REGISTRY}/account-service:${_TAG}"
+      - "."
+    waitFor: ["-"]
+
+  - id: "build-pix-service"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "-f"
+      - "pix-service/Dockerfile"
+      - "-t"
+      - "${_REGISTRY}/pix-service:${_TAG}"
+      - "."
+    waitFor: ["-"]
+
+  - id: "build-api-gateway"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "-f"
+      - "gateway/Dockerfile"
+      - "-t"
+      - "${_REGISTRY}/api-gateway:${_TAG}"
+      - "."
+    waitFor: ["-"]
+
+  - id: "build-frontend"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "-f"
+      - "frontend/Dockerfile"
+      - "-t"
+      - "${_REGISTRY}/frontend:${_TAG}"
+      - "."
+    waitFor: ["-"]
+
+images:
+  - "${_REGISTRY}/account-service:${_TAG}"
+  - "${_REGISTRY}/pix-service:${_TAG}"
+  - "${_REGISTRY}/api-gateway:${_TAG}"
+  - "${_REGISTRY}/frontend:${_TAG}"

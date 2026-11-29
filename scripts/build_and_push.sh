@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Build Multi-Stage e Publicação das 4 Imagens no Google Artifact Registry
+# Build Multi-Stage Paralelo (Cloud Build) e Publicação no Artifact Registry
 # Uso:
 #   PROJECT_ID="meu-projeto-gcp" REGION="us-central1" ./scripts/build_and_push.sh
 # ==============================================================================
@@ -27,7 +27,7 @@ echo " [*] Região            : ${REGION}"
 echo " [*] Artifact Registry : ${REGISTRY_PREFIX}"
 echo "======================================================================"
 
-echo "[1/4] Habilitando APIs necessárias no GCP..."
+echo "[1/3] Habilitando APIs necessárias no GCP..."
 gcloud services enable \
   artifactregistry.googleapis.com \
   run.googleapis.com \
@@ -35,7 +35,7 @@ gcloud services enable \
   cloudbuild.googleapis.com \
   --project="$PROJECT_ID"
 
-echo "[2/4] Garantindo repositório Docker '${AR_REPO}' no Artifact Registry..."
+echo "[2/3] Garantindo repositório Docker '${AR_REPO}' no Artifact Registry..."
 if ! gcloud artifacts repositories describe "$AR_REPO" --location="$REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
   gcloud artifacts repositories create "$AR_REPO" \
     --repository-format=docker \
@@ -44,28 +44,11 @@ if ! gcloud artifacts repositories describe "$AR_REPO" --location="$REGION" --pr
     --project="$PROJECT_ID"
 fi
 
-echo "[3/4] Configurando autenticação Docker no Artifact Registry..."
-gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
-
-SERVICES=(
-  "account-service:account-service/Dockerfile"
-  "pix-service:pix-service/Dockerfile"
-  "api-gateway:gateway/Dockerfile"
-  "frontend:frontend/Dockerfile"
-)
-
-echo "[4/4] Construindo e publicando as 4 imagens otimizadas..."
-for entry in "${SERVICES[@]}"; do
-  svc_name="${entry%%:*}"
-  dockerfile_path="${entry##*:}"
-  full_image="${REGISTRY_PREFIX}/${svc_name}:${IMAGE_TAG}"
-
-  echo "----------------------------------------------------------------------"
-  echo " -> Build & Push: ${svc_name} (${dockerfile_path})"
-  echo "----------------------------------------------------------------------"
-  docker build -f "$dockerfile_path" -t "$full_image" .
-  docker push "$full_image"
-done
+echo "[3/3] Construindo as 4 imagens multi-stage em paralelo via Cloud Build e publicando no Artifact Registry..."
+gcloud builds submit . \
+  --project="$PROJECT_ID" \
+  --config=cloudbuild.yaml \
+  --substitutions="_REGISTRY=${REGISTRY_PREFIX},_TAG=${IMAGE_TAG}"
 
 echo "======================================================================"
 echo " [SUCESSO] Todas as 4 imagens foram publicadas no Artifact Registry!"
