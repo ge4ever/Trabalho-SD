@@ -62,10 +62,10 @@ Todos os componentes da aplicação são empacotados em **imagens Docker otimiza
 
 | Serviço no GCP | Tecnologia / Imagem Base | Protocolo | Responsabilidade | Endpoint Público HTTPS |
 |---|---|---|---|---|
-| **`frontend`** | `nginx:1.27-alpine` (~21 MB) | HTTPS | Interface Web Mobile-First / Desktop com injeção dinâmica da URL do Gateway | *(Preencher após deploy)* |
-| **`api-gateway`** | `python:3.12-slim` + Gunicorn (~58 MB) | HTTPS (REST/JSON) | Borda única: validação (`400`), autenticação JWT (`401`), controle de titularidade (`403`), tradução REST → gRPC e Circuit Breaker (`503`) | *(Preencher após deploy)* |
-| **`account-service`** | `python:3.12-slim` + gRPC (~60 MB) | gRPC sobre HTTP/2 TLS | Domínio exclusivo de contas e credenciais (`PBKDF2-HMAC-SHA256`) no schema `account_svc` | *(Preencher após deploy)* |
-| **`pix-service`** | `python:3.12-slim` + gRPC (~60 MB) | gRPC sobre HTTP/2 TLS | Regras de transferência Pix, histórico no schema `pix_svc`, *retries* e *Saga* compensatória | *(Preencher após deploy)* |
+| **`frontend`** | `nginx:1.27-alpine` (~21 MB) | HTTPS | Interface Web Mobile-First / Desktop com injeção dinâmica da URL do Gateway | https://frontend-cl76lbi6ma-uc.a.run.app |
+| **`api-gateway`** | `python:3.12-slim` + Gunicorn (~58 MB) | HTTPS (REST/JSON) | Borda única: validação (`400`), autenticação JWT (`401`), controle de titularidade (`403`), tradução REST → gRPC e Circuit Breaker (`503`) | https://api-gateway-cl76lbi6ma-uc.a.run.app |
+| **`account-service`** | `python:3.12-slim` + gRPC (~60 MB) | gRPC sobre HTTP/2 TLS | Domínio exclusivo de contas e credenciais (`PBKDF2-HMAC-SHA256`) no schema `account_svc` | https://account-service-cl76lbi6ma-uc.a.run.app |
+| **`pix-service`** | `python:3.12-slim` + gRPC (~60 MB) | gRPC sobre HTTP/2 TLS | Regras de transferência Pix, histórico no schema `pix_svc`, *retries* e *Saga* compensatória | https://pix-service-cl76lbi6ma-uc.a.run.app |
 | **Cloud SQL** | PostgreSQL Gerenciado | Unix Socket / TCP | Persistência relacional real em nuvem com isolamento por schema (`account_svc` e `pix_svc`) | Gerenciado internamente |
 | **Artifact Registry** | Repositório Docker (`banco-sd-repo`) | OCI / Docker | Armazenamento e versionamento privado das 4 imagens *multi-stage* | Gerenciado internamente |
 

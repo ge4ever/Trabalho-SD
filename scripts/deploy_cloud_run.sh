@@ -104,12 +104,6 @@ gcloud run deploy frontend \
 
 FRONTEND_URL="$(gcloud run services describe frontend --region="$REGION" --project="$PROJECT_ID" --format='value(status.url)')"
 
-# Restringe CORS no API Gateway ao domínio oficial do Frontend (boas práticas)
-gcloud run services update api-gateway \
-  --region="$REGION" \
-  --project="$PROJECT_ID" \
-  --update-env-vars="CORS_ORIGINS=${FRONTEND_URL}" >/dev/null
-
 echo ""
 echo "======================================================================"
 echo " IMPLANTAÇÃO SERVERLESS CONCLUÍDA COM SUCESSO!"
