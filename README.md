@@ -1,328 +1,208 @@
-# Trabalho 2 - Sistema Distribuído de Contas e Transações Pix com exposição WEB e API Gateway
+# Etapa Final — Sistema Distribuído Pix Serverless em Serviços Gerenciados (GCP)
 
 #### Participantes
-- Geovana Ribeiro Araújo Espinosa - 202405104
-- Dennis Lucas Gonçalves - 202400839
-- Vitor Vittorete Serafim de Pina - 202405128
+- Geovana Ribeiro Araújo Espinosa — `202405104`
+- Dennis Lucas Gonçalves — `202400839`
+- Vitor Vittorete Serafim de Pina — `202405128`
 
 ---
 
-## Descrição do Projeto
+## 1. Visão Geral do Projeto
 
-O projeto consiste em um sistema distribuído de transações bancárias no estilo Pix, estruturado com **API Gateway (REST)**, **2 microsserviços internos (gRPC)** e **banco de dados relacional real (PostgreSQL)**, atendendo rigorosamente a todos os requisitos de arquitetura de microsserviços e segurança.
+Sistema distribuído de contas e transferências instantâneas no modelo **Pix**, evoluído de uma infraestrutura clássica baseada em máquinas virtuais (Compute Engine) para uma **arquitetura 100% gerenciada e serverless no Google Cloud Platform (GCP)**.
 
-### Requisitos Atendidos:
-1. **Frontend:** Interface visual funcional (Mobile-First / Desktop) consumindo **exclusivamente o API Gateway** via REST HTTP/JSON (nunca gRPC direto no cliente).
-2. **API Gateway (REST / HTTP):** Ponto único de entrada implementado em Flask (porta `50051`), com validação de payload, autenticação JWT e tradução REST -> gRPC.
-3. **Backend com 2 Microsserviços internos gRPC:**
-   - `AccountService` (gRPC na porta `50052`): Autenticar usuários, consultar contas e executar créditos e débitos.
-   - `PixService` (gRPC na porta `50053`): Processamento transacional de transferências, histórico e verificação da existência de contas.
-   - Comunicação backend baseada em gRPC com Protocol Buffers.
-4. **Banco de Dados Real (Sem Mocks):**
-   - Conectado a PostgreSQL operacional (Google Cloud SQL no GCP ou PostgreSQL local) com tabelas reais `contas` e `transacoes`.
-   - Todas as consultas, alterações de saldo e transferências refletem de fato no banco (zero mocks ou listas na memória).
-   - Suporte a fallback automático em SQLite (`database/banco_sd.db`) caso o PostgreSQL não esteja em execução.
-5. **Validação no Backend:** Validação obrigatória de dados de negócio no Gateway com retorno explícito de `400 Bad Request` para erros e `201 Created` para transferências realizadas.
-6. **Segurança (Autenticação JWT):** Middleware de segurança no API Gateway exigindo `Authorization: Bearer <token>`. Bloqueio imediato na borda com `401 Unauthorized` se token inválido ou ausente.
-7. **Tradução e Delegação de Protocolo:** Recebe JSON, desserializa, autentica, valida e serializa em chamadas gRPC/Protobuf binárias para os microsserviços internos.
+Todos os componentes da aplicação são empacotados em **imagens Docker otimizadas (*multi-stage build*)**, versionadas no **Google Artifact Registry**, executadas sob demanda (*scale-to-zero*) no **Google Cloud Run** com endpoints HTTPS gerenciados e integradas ao banco relacional gerenciado **Google Cloud SQL (PostgreSQL)** sem uso de dados simulados (*mocks*).
 
 ---
 
-## Arquitetura do Sistema
+## 2. Arquitetura em Nuvem (100% Serviços Gerenciados — Zero VMs)
 
 ```text
-                        USUÁRIO
-                           |
-                           v
-                +----------------------+
-                |    FRONTEND WEB      |
-                |    HTML/CSS/JS       |
-                +----------------------+
-                          |
-                          | HTTP/JSON (REST) + JWT Bearer Token
-                          v
-                +----------------------+
-                |     API GATEWAY      |
-                |    Flask :50051      |
-                |                      |
-                | - Autenticação JWT   |
-                | - Validação de dados |
-                | - Tradução de dados  |
-                +----------------------+
-                  |                   |
-       gRPC :50052|                   | gRPC :50053
-                  v                   v
-        +----------------+     +----------------+
-        | AccountService |     |   PixService   |
-        |                |     |                |
-        | - Autenticação |     | - Transferir   |
-        | - Consultar    |     | - Histórico    |
-        | - Debitar      |     | - Verificar Pix|
-        | - Creditar     |     |                |
-        +----------------+     +----------------+
-                 |                     |
-                 +----------+----------+
-                            | 
-                            v
-                   +---------------+
-                   |    BANCO      |
-                   |  PostgreSQL   |
-                   | ou SQLite     |
-                   +---------------+
+                           USUÁRIO (Navegador Web)
+                                      |
+                                      | HTTPS (TLS 443)
+                                      v
+                    +-----------------------------------+
+                    |           FRONTEND WEB            |
+                    |   Cloud Run (Nginx 1.27 Alpine)   |
+                    +-----------------------------------+
+                                      |
+                                      | REST HTTP/JSON + Bearer JWT (HTTPS)
+                                      v
+                    +-----------------------------------+
+                    |            API GATEWAY            |
+                    |  Cloud Run (Flask + Gunicorn)     |
+                    |  - Autenticação & Autorização JWT |
+                    |  - Retries + Exponential Backoff  |
+                    |  - Circuit Breaker (Fail-Fast)    |
+                    +-----------------------------------+
+                       |                             |
+     gRPC HTTP/2 + TLS |                             | gRPC HTTP/2 + TLS
+     (:443 --use-http2)|                             | (:443 --use-http2)
+                       v                             v
+         +---------------------------+   +---------------------------+
+         |      AccountService       |   |        PixService         |
+         |    Cloud Run (Python)     |<--|    Cloud Run (Python)     |
+         |                           |   |                           |
+         | - Autenticar (PBKDF2)     |   | - Orquestrar Pix          |
+         | - Consultar Saldo         |   | - Retries + CircuitBreaker|
+         | - Debitar / Creditar      |   | - Estorno Automático Saga |
+         +---------------------------+   +---------------------------+
+                       |                             |
+                       | Unix Socket / Cloud SQL     | Unix Socket / Cloud SQL
+                       v                             v
+         +---------------------------+   +---------------------------+
+         |   Cloud SQL (PostgreSQL)  |   |   Cloud SQL (PostgreSQL)  |
+         |   Schema: account_svc     |   |   Schema: pix_svc         |
+         |   Tabela: contas          |   |   Tabela: transacoes      |
+         +---------------------------+   +---------------------------+
 ```
 
----
+### Tabela de Serviços Gerenciados e Responsabilidades
 
-## Tabela de Componentes e Portas
-
-| Componente | Porta | Protocolo | Responsabilidade |
-|---|---|---|---|
-| **API Gateway** | `50051` | HTTP / REST | Entrada única, Interface Web, rotas `/auth/login`, `/pix/transferir`, `/pix/saldo`, JWT e validação |
-| **AccountService** | `50052` | gRPC | Microsserviço de contas: autenticação, consulta de saldo, débito e crédito no banco |
-| **PixService** | `50053` | gRPC | Microsserviço de Pix: validação da transferência, orquestração e registro no banco |
-| **PostgreSQL** | `5432` | TCP / SQL | Banco de dados relacional persistente com as tabelas `contas` e `transacoes` |
-| **Client CLI** | - | HTTP / REST | Script de terminal cliente que autentica via JWT e envia requisições ao Gateway |
-
----
-
-## Como Executar no Google Cloud Platform (GCP)
-
-A aplicação está configurada para operar de forma distribuída em **3 Máquinas Virtuais (Compute Engine)** integradas ao banco gerenciado **Google Cloud SQL (PostgreSQL)**, permitindo demonstrar com clareza o papel e os logs em tempo real de cada microsserviço:
-
-> [!IMPORTANT]
-> Ao criar as três VMs no Compute Engine (Ubuntu 22.04+ ou Debian 11+), crie todas na **mesma Região** (ex: `us-central1`) e na **mesma rede VPC** (`default`). Isso garante que a comunicação gRPC entre elas ocorra via **IP interno privado**, com altíssima velocidade, sem custos de tráfego e com segurança. Lembre também de configurar o Firewall das VMs para permitir tráfego HTTP e HTTPS. Por fim, não se esqueça de ao iniciar as VMs instalar o git e o pyhton.
-
-### Topologia de Nós (3 VMs + Cloud SQL)
-
-| Máquina / Instância | Papel no Sistema | IP Interno (VPC) | IP Externo (Público) | Portas Ativas |
+| Serviço no GCP | Tecnologia / Imagem Base | Protocolo | Responsabilidade | Endpoint Público HTTPS |
 |---|---|---|---|---|
-| **`vm1`** | API Gateway (Flask REST) + Frontend Web | `<IP_INTERNO_VM1>` | `<IP_EXTERNO_VM1>` | `50051` (Pública) |
-| **`vm2`** | `AccountService` (gRPC) | `<IP_INTERNO_VM2>` | `<IP_EXTERNO_VM2>` | `50052` (VPC Interna) |
-| **`vm3`** | `PixService` (gRPC) | `<IP_INTERNO_VM3>` | `<IP_EXTERNO_VM3>` | `50053` (VPC Interna) |
-| **Cloud SQL** | Banco Relacional PostgreSQL | - | `<IP_PUBLICO_CLOUD_SQL>` | `5432` (Redes Autorizadas) |
+| **`frontend`** | `nginx:1.27-alpine` (~21 MB) | HTTPS | Interface Web Mobile-First / Desktop com injeção dinâmica da URL do Gateway | *(Preencher após deploy)* |
+| **`api-gateway`** | `python:3.12-slim` + Gunicorn (~58 MB) | HTTPS (REST/JSON) | Borda única: validação (`400`), autenticação JWT (`401`), controle de titularidade (`403`), tradução REST → gRPC e Circuit Breaker (`503`) | *(Preencher após deploy)* |
+| **`account-service`** | `python:3.12-slim` + gRPC (~60 MB) | gRPC sobre HTTP/2 TLS | Domínio exclusivo de contas e credenciais (`PBKDF2-HMAC-SHA256`) no schema `account_svc` | *(Preencher após deploy)* |
+| **`pix-service`** | `python:3.12-slim` + gRPC (~60 MB) | gRPC sobre HTTP/2 TLS | Regras de transferência Pix, histórico no schema `pix_svc`, *retries* e *Saga* compensatória | *(Preencher após deploy)* |
+| **Cloud SQL** | PostgreSQL Gerenciado | Unix Socket / TCP | Persistência relacional real em nuvem com isolamento por schema (`account_svc` e `pix_svc`) | Gerenciado internamente |
+| **Artifact Registry** | Repositório Docker (`banco-sd-repo`) | OCI / Docker | Armazenamento e versionamento privado das 4 imagens *multi-stage* | Gerenciado internamente |
 
 ---
 
-### Passo 1: Configuração no Console do GCP
+## 3. Segurança, Qualidade Arquitetural e Resiliência
 
-#### 1. Configurar o Cloud SQL (PostgreSQL)
-1. **Criar a base de dados:**
-   - No painel da sua instância Cloud SQL do PostgreSQL já criada, vá no menu **Bancos de dados** > clique em **Criar banco de dados**.
-   - Nome do banco: `banco-sd`.
-2. **Criar o usuário do banco:**
-   - No menu lateral **Usuários** > clique em **Adicionar conta de usuário**.
-   - Usuário: `sd_user` | Senha: `Sistemas#26` (ou a senha de sua preferência).
-   *(As tabelas `contas` e `transacoes` e os saldos de teste são criados automaticamente pelo código na primeira conexão)*.
-3. **Liberar o acesso das VMs (Redes Autorizadas):**
-   - Vá no menu **Conexões** > aba **Rede**.
-   - Em **Redes autorizadas**, clique em **Adicionar rede** e insira os IPs externos das máquinas:
-     - Nome: `vm1` | Rede: `<IP_EXTERNO_VM1>/32`
-     - Nome: `vm2` | Rede: `<IP_EXTERNO_VM2>/32`
-     - Nome: `vm3` | Rede: `<IP_EXTERNO_VM3>/32`
-   - Clique em **Salvar**.
+### Segurança e Isolamento de Domínio
+- **Autorização por Titularidade no JWT (`403 Forbidden`)**: a conta de origem nas transferências e consultas de saldo/histórico é vinculada estritamente à claim `sub` do token JWT autenticado, impedindo que um usuário comum consulte ou debite contas de terceiros.
+- **Senhas Criptografadas (`PBKDF2-HMAC-SHA256`)**: armazenamento com `260.000` iterações e *salt* aleatório de 16 bytes (`common/security.py`), sem senhas em texto puro no banco.
+- **Zero Configurações Fixas no Código**: IPs, URLs de serviços, credenciais do Cloud SQL e `JWT_SECRET` são injetados exclusivamente por variáveis de ambiente no painel do Cloud Run.
+- **Isolamento de Dados por Microsserviço**: o `AccountService` acessa apenas `account_svc.contas` e o `PixService` acessa apenas `pix_svc.transacoes` (`database/migrations/`).
 
-#### 2. Firewall da VPC (Liberar a Interface Web)
-1. Vá em **Rede VPC** > **Regras de Firewall** > **Criar regra de firewall**:
-   - **Nome:** `allow-pix-gateway`
-   - **Destino:** Todas as instâncias na rede
-   - **Intervalos de IPv4 de origem:** `0.0.0.0/0`
-   - **Protocolos e portas:** Marque `tcp` e digite `50051`.
-2. Clique em **Criar**.
-
-*(As portas internas gRPC `50052` e `50053` comunicam-se pelos IPs internos da VPC e já são liberadas nativamente pela regra padrão `default-allow-internal` do GCP)*.
+### Mecanismos de Resiliência e Tolerância a Falhas (`common/grpc_resilience.py`)
+1. **Retries Automáticos com *Exponential Backoff + Full Jitter***:
+   - Falhas transitórias de comunicação gRPC (`UNAVAILABLE`, `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED`) disparam até 3 tentativas automáticas com espera exponencial (`350ms`, `700ms`, `1400ms` + *jitter*).
+   - Absorve de forma transparente **Cold Starts** em cascata quando instâncias do Cloud Run escalam de `0 -> 1` sob demanda.
+2. **Circuit Breaker (`CLOSED` → `OPEN` → `HALF_OPEN`)**:
+   - Caso um microsserviço sofra queda contínua, após atingir o limiar de falhas (`CB_FAILURE_THRESHOLD=3`), o circuito abre (`OPEN`) e o Gateway passa a responder imediatamente (*fail-fast*) com HTTP `503 Service Unavailable`, preservando recursos.
+   - Após a janela de recuperação (`CB_RECOVERY_TIMEOUT_SEC=15s`), entra em `HALF_OPEN`, testa o microsserviço automaticamente e fecha o circuito (`CLOSED`) assim que ele volta a operar.
+   - Inspeção em tempo real via `GET /resilience/status` e `GET /health`.
+3. **Saga Compensatória (Estorno Automático)**:
+   - Se o débito na conta de origem for concluído no `AccountService`, mas ocorrer falha na etapa de crédito ao destinatário, o `PixService` executa automaticamente o estorno compensatório creditando de volta a origem.
+4. **Otimização de *Cold Start* Serverless**:
+   - Dockerfiles *multi-stage* que compilam os stubs Protobuf em estágio descartável (removendo ~65 MB do pacote `grpcio-tools` da imagem final), execução com usuário não-root, inicialização assíncrona do banco e flag `--cpu-boost` habilitada no Cloud Run.
 
 ---
 
-### Passo 2: Subir o `AccountService` na `vm2`
+## 4. Estrutura do Repositório
 
-Conecte via SSH na máquina **`vm2`**:
-
-```bash
-git clone https://github.com/ge4ever/Trabalho-SD.git
-cd ~/Trabalho-SD
-sudo apt install python3-venv
-python3 -m venv --clear .venv
-./scripts/run_vm2.sh
+```text
+Trabalho-SD/
+├── account-service/          # Microsserviço gRPC de Contas + Dockerfile multi-stage
+├── pix-service/              # Microsserviço gRPC de Pix + Dockerfile multi-stage
+├── gateway/                  # API Gateway Flask modularizado + Dockerfile multi-stage
+│   ├── auth.py               # Middleware JWT e validação de titularidade (401 / 403)
+│   ├── config.py             # Leitura centralizada de variáveis de ambiente
+│   ├── grpc_clients.py       # Clientes gRPC protegidos por Retry e Circuit Breaker
+│   ├── routes/               # Blueprints REST (auth_routes.py e pix_routes.py)
+│   └── server.py             # Application Factory (Gunicorn / Flask)
+├── frontend/                 # Frontend Web desacoplado (Nginx Alpine + Dockerfile)
+├── common/                   # Resiliência gRPC (Retry/Circuit Breaker/TLS) e Hash PBKDF2
+├── database/                 # Driver PostgreSQL/Cloud SQL e scripts SQL de migração
+│   └── migrations/           # 001_account_schema.sql e 002_pix_schema.sql
+├── proto/pix.proto           # Contrato Protocol Buffers v3
+├── scripts/                  # Automação GCP (Artifact Registry, Cloud Run e remoção de VMs)
+├── tests/test_flow.py        # Suíte de 14 testes automatizados (segurança e resiliência)
+└── docker-compose.yml        # Orquestração local completa em containers
 ```
-*(O script vai soliciar as informações sobre o banco de dados e usuário, por isso é importante lembrar de sua senha)*.
-
-**O que o script faz automaticamente:**
-- Configura o ambiente Python (`.venv` e dependências).
-- Testa a conectividade TCP na porta `5432` do Cloud SQL.
-- Inicia o `AccountService` na porta `50052` em segundo plano no `tmux` (`sd_account`).
-
-> **Para ver os logs na `vm2`:** `tmux attach -t sd_account`  
-> *(Para sair sem fechar: `Ctrl + B`, depois `D`)*
 
 ---
 
-### Passo 3: Subir o `PixService` na `vm3`
+## 5. Como Implantar no Google Cloud Platform (GCP)
 
-Conecte via SSH na máquina **`vm3`**:
+Todo o processo pode ser executado diretamente pelo **Google Cloud Shell** no navegador (que já possui `gcloud` e `docker` pré-configurados):
 
-```bash
-git clone https://github.com/ge4ever/Trabalho-SD.git
-cd ~/Trabalho-SD
-sudo apt install python3-venv
-python3 -m venv --clear .venv
-./scripts/run_vm3.sh
-```
-*(O script solicitará informações do Cloud SQL e o IP Interno da `vm2`)*.
+### Passo 1: Preparar o Cloud SQL (PostgreSQL)
+1. Certifique-se de possuir uma instância PostgreSQL ativa no **Cloud SQL** com:
+   - Banco de dados criado: `banco_sd`
+   - Usuário configurado: `sd_user` (anote a senha definida)
+2. Na página **Visão geral** da instância no Cloud SQL, copie o **Nome da conexão da instância** (`INSTANCE_CONNECTION_NAME`, no formato `projeto:regiao:instancia`).
+   *(Os schemas `account_svc` e `pix_svc`, tabelas e contas iniciais com hash são criados automaticamente na subida dos serviços ou via `python database/migrate.py`).*
 
-**O que o script faz automaticamente:**
-- Configura o ambiente Python.
-- Testa a conectividade com o Cloud SQL e com a `vm2` (`AccountService:50052`).
-- Inicia o `PixService` na porta `50053` em segundo plano no `tmux` (`sd_pix`).
-
-> **Para ver os logs na `vm3`:** `tmux attach -t sd_pix`  
-> *(Para sair sem fechar: `Ctrl + B`, depois `D`)*
-
----
-
-### Passo 4: Subir o API Gateway e Frontend na `vm1`
-
-Conecte via SSH na máquina **`vm1`**:
-
-```bash
-git clone https://github.com/ge4ever/Trabalho-SD.git
-cd ~/Trabalho-SD
-sudo apt install python3-venv
-python3 -m venv --clear .venv
-./scripts/run_vm1.sh
-```
-*(O script solicitará os IPs internos da `vm2` e da `vm3`)*.
-
-**O que o script faz automaticamente:**
-- Configura o ambiente Python e rotas para os dois microsserviços.
-- Inicia o Flask REST na porta `50051` em segundo plano no `tmux` (`sd_gateway`).
-- Detecta o IP público e exibe a URL pronta para acesso no navegador: `http://<IP_EXTERNO_VM1>:50051/`.
-
-> **Para ver os logs na `vm1`:** `tmux attach -t sd_gateway`  
-> *(Para sair sem fechar: `Ctrl + B`, depois `D`)*
-
----
-### Como usar a interface web
-- Para entender como usar a interface web e seus usuários basta ir para a seção **Como usar** logo abaixo do tutorial para executar localmente.
-
----
-
-## Como Executar Localmente (Desenvolvimento)
-
-Caso prefira executar todo o ecossistema na sua máquina local sem depender de instâncias na nuvem, você pode optar pela execução rápida via script automatizado ou pelo modo passo a passo em 3 terminais separados.
-
-> [!TIP]
-> **Banco de Dados Local:** O sistema utiliza automaticamente o banco SQLite relacional persistente em `database/banco_sd.db` com as contas de teste (`alice`, `bob`, `admin`) e histórico de transações pré-carregados. Não é necessário instalar ou rodar nenhum container ou serviço de banco externo. Caso você possua um PostgreSQL local rodando na porta `5432`, o sistema conectará a ele automaticamente se desejar.
-
-### Pré-requisitos
-- Python 3.10+ (ou compatível com seu ambiente)
-- Git e `pip`
-- (Opcional) `tmux` para gerenciar os serviços em segundo plano
-
----
-
-### Opção 1: Execução Rápida via Script (Recomendado)
-
-O projeto inclui o script [`scripts/run_local.sh`](scripts/run_local.sh) que configura o ambiente virtual, instala as dependências, compila os arquivos do Protocol Buffers e inicia os 3 serviços automaticamente:
-
+### Passo 2: Clonar o Repositório e Definir Variáveis no Cloud Shell
 ```bash
 git clone https://github.com/ge4ever/Trabalho-SD.git
 cd Trabalho-SD
-./scripts/run_local.sh
+
+export PROJECT_ID="$(gcloud config get-value project)"
+export REGION="us-central1"
+export INSTANCE_CONNECTION_NAME="SEU_PROJETO:us-central1:SUA_INSTANCIA_SQL"
+export DB_NAME="banco_sd"
+export DB_USER="sd_user"
+export DB_PASSWORD="SUA_SENHA_DO_BANCO"
+export JWT_SECRET="$(openssl rand -hex 32)"
 ```
 
-**Comandos úteis:**
-- **Acompanhar os logs em tempo real (via tmux):**
-  ```bash
-  tmux attach -t sd_local
-  ```
-  *(Dica: use `Ctrl + B`, depois `0` para o AccountService, `1` para o PixService e `2` para o API Gateway. Para sair sem encerrar os serviços: `Ctrl + B`, depois `D`)*.
-- **Encerrar todos os serviços locais:**
-  ```bash
-  ./scripts/run_local.sh stop
-  ```
+### Passo 3: Desligar / Excluir VMs Clássicas do Compute Engine
+Garante que 100% da infraestrutura opere de forma serverless gerenciada:
+```bash
+./scripts/decommission_vms.sh
+```
+
+### Passo 4: Build Multi-Stage e Push para o Artifact Registry
+Cria o repositório `banco-sd-repo` e publica as 4 imagens otimizadas (`account-service`, `pix-service`, `api-gateway` e `frontend`):
+```bash
+./scripts/build_and_push.sh
+```
+
+### Passo 5: Deploy Automatizado no Google Cloud Run
+Implanta os 4 serviços com `--min-instances=0` (*scale-to-zero*), `--cpu-boost` (aceleração de *Cold Start*), `--use-http2` nos microsserviços gRPC, conector nativo do Cloud SQL e variáveis de ambiente configuradas:
+```bash
+./scripts/deploy_cloud_run.sh
+```
+Ao final, o script exibirá no terminal a **tabela pronta com os 4 links públicos HTTPS** gerados pelo Cloud Run.
 
 ---
 
-### Opção 2: Execução Passo a Passo (3 Terminais)
+## 6. Como Executar Localmente (Desenvolvimento e Testes)
 
-Se preferir rodar e acompanhar cada microsserviço individualmente em janelas de terminal abertas:
-
-#### 1. Preparar o Ambiente e Dependências (Terminal 1)
+### Opção A: Via Docker Compose (5 Containers)
 ```bash
-git clone https://github.com/ge4ever/Trabalho-SD.git
-cd Trabalho-SD
+docker compose up -d --build
+```
+- **Frontend Web:** `http://localhost:3000`
+- **API Gateway / Circuit Breakers:** `http://localhost:50051/resilience/status`
+- **Encerrar e limpar tudo:**
+  ```bash
+  docker compose down --volumes --rmi local
+  ```
+
+### Credenciais Iniciais para Teste
+| Perfil | Chave Pix | Senha | Permissão |
+|---|---|---|---|
+| Usuário Comum | `alice@pix.local` | `123456` | Acesso restrito apenas à própria conta |
+| Usuário Comum | `bob@pix.local` | `123456` | Acesso restrito apenas à própria conta |
+| Administrador | `admin@pix.local` | `admin123` | Supervisão e auditoria entre contas |
+
+### Opção B: Suíte de Testes Automatizados (`pytest`)
+Valida autenticação JWT (`401`), bloqueio de acesso a contas de terceiros (`403`), hash PBKDF2, validações (`400`), persistência (`201`), recuperação automática de *Cold Start* (*Retries*) e abertura/fechamento do *Circuit Breaker* (`503`):
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-```
-
-#### 2. Compilar os Protocol Buffers (gRPC)
-*(Os arquivos já vêm pré-compilados em `grpc-generated/`, mas você pode recompilar a qualquer momento)*:
-```bash
-python -m grpc_tools.protoc -I proto --python_out=grpc-generated --grpc_python_out=grpc-generated proto/pix.proto
-```
-
-#### 3. Iniciar o AccountService (Terminal 1 - Porta 50052)
-```bash
-source .venv/bin/activate
-LOCAL=1 python account-service/account_server.py
-```
-
-#### 4. Iniciar o PixService (Terminal 2 - Porta 50053)
-Abra um segundo terminal no diretório do projeto:
-```bash
-cd ~/Trabalho-SD
-source .venv/bin/activate
-LOCAL=1 python pix-service/pix_server.py
-```
-
-#### 5. Iniciar o API Gateway & Frontend (Terminal 3 - Porta 50051)
-Abra um terceiro terminal no diretório do projeto:
-```bash
-cd ~/Trabalho-SD
-source .venv/bin/activate
-LOCAL=1 python gateway/server.py
-```
-
----
-
-## Como Usar
-
-### Interface Web (Navegador)
-Com os serviços iniciados, acesse pelo navegador de qualquer dispositivo:
-- **No GCP:** `http://<IP_EXTERNO_VM1>:50051/`
-- **Localmente:** `http://localhost:50051/`
-
-**Funcionalidades:**
-- **Autenticação JWT e Tela de Login:** Acesso seguro com chave Pix e senha. Demonstração em tempo real de `401 Unauthorized` na tela caso as credenciais sejam incorretas.
-- **Perfis de Usuário:**
-  - *Usuário Comum:* Acesso restrito à própria conta (`alice@pix.local` ou `bob@pix.local` com senha `123456`).
-  - *Administrador Geral:* Permissão de supervisão para auditar e alternar entre todas as contas (`admin@pix.local` com senha `admin123`).
-- **Transferência Real Pix:** O envio debita o remetente, credita o destinatário no PostgreSQL e retorna status **201 Created**.
-- **Transferência com Erro** Existe a possibilidade de o usuário tentar debitar um saldo em sua própria conta, ou tentar realizar uma transação de um valor maior que a quantidade que ele possui em saldo. Em ambos os casos o sistema identifica esses erros e retorna um **400 Bad Request**.
-- **Histórico Persistido:** Exibe as transações reais gravadas na tabela `transacoes` do banco de dados relacional.
-- **Logout Seguro:** Encerramento de sessão no canto superior direito para alternar de usuário.
-
-### Cliente de Linha de Comando (CLI)
-
-```bash
-source .venv/bin/activate
-# Alice transfere R$ 50 para Bob (local ou definindo SERVER_HOST=<IP_EXTERNO_VM1>)
-python client/client.py bob@pix.local 50.00
-```
-
-Para transferir de outra conta:
-```bash
-PIX_ORIGEM="bob@pix.local" python client/client.py alice@pix.local 25.00
-```
-
----
-
-## Testes Automatizados
-
-Para executar a suíte de testes de integração ponta a ponta (validando 401 Unauthorized, 400 Bad Request, 201 Created, gRPC e persistência real no PostgreSQL):
-
-```bash
-source .venv/bin/activate
 pytest -v tests/test_flow.py
 ```
+
+---
+
+## 7. Roteiro Rápido para Demonstração em Sala (Cloud Logging + Resiliência)
+
+1. **Comprovação Zero VMs**: no Console do GCP, abrir **Compute Engine > Instâncias de VM** demonstrando lista vazia/desativada.
+2. **Demonstração de *Cold Start* (`min-instances=0`)**:
+   - Mostrar no painel do **Cloud Run** que os serviços iniciam com `0` instâncias ativas em repouso.
+   - Acessar a URL HTTPS do `frontend` e realizar login; exibir no **Cloud Logging** o registro `[COLD-START]` com o tempo de subida em milissegundos e, nas chamadas seguintes, a resposta imediata (*warm start*).
+3. **Fluxo Completo + Persistência em Nuvem**: realizar transferência Pix (`201 Created`) e validar o registro persistido no **Cloud SQL** e os logs distribuídos no **Cloud Logging**.
+4. **Simulação de Queda de Microsserviço (Tolerância a Falhas)**:
+   - No painel do Cloud Run do `api-gateway` (aba *Variáveis e segredos*), alterar temporariamente `PIX_SERVICE_HOST` para um endereço inativo (ex.: `https://pix-offline.run.app`) e implantar nova revisão.
+   - Tentar realizar uma transferência no Frontend: observar no **Cloud Logging** as **3 tentativas automáticas com *exponential backoff*** (`[RESILIENCE][RETRY]`), o modal `503 Tolerância a Falhas Acionada` na tela e o estado **`OPEN`** em `/resilience/status`.
+   - Restaurar a URL original do `PIX_SERVICE_HOST` no painel do Cloud Run e repetir a operação comprovando a autorrecuperação (`CLOSED` + `201 Created`).
