@@ -239,7 +239,11 @@ export DB_PASSWORD
 ```bash
 resource.type="cloud_run_revision"
 ```
-
+3. Para ver especificamente as requisições no Gateway
+```bash
+resource.type="cloud_run_revision"
+resource.labels.service_name="api-gateway"
+```
 ---
 
 ### Dica para Economizar Créditos do GCP até a Apresentação
