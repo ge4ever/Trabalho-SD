@@ -213,7 +213,7 @@ export JWT_SECRET="$(openssl rand -hex 32)"
 
 ### Passo 5: Implantar os 4 Serviços no Google Cloud Run
 
-**Primeiro é necessário configurar a senha do seu banco no script, ele irá pedir a sua senha, basta escrever no terminal
+**Primeiro é necessário configurar a senha do seu banco no script, ele irá pedir a sua senha, basta escrever no terminal**
 ```bash
 read -rsp "Digite a senha do Cloud SQL: " DB_PASSWORD
 echo
@@ -231,6 +231,14 @@ export DB_PASSWORD
 3. Implanta o `api-gateway` injetando automaticamente as URLs HTTPS do `account-service` e do `pix-service` via variáveis de ambiente.
 4. Implanta o `frontend` (Nginx Alpine) apontando para a URL HTTPS do seu `api-gateway`.
 5. Imprime no final a **tabela Markdown pronta com os 4 links públicos HTTPS** da sua conta para colar no relatório!
+
+
+**Para acompanhar os logs**
+1. Abra o Cloud Loggin : https://console.cloud.google.com/logs/query
+2. Na parte de consulta cole o filtro:
+```bash
+resource.type="cloud_run_revision"
+```
 
 ---
 
