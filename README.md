@@ -246,7 +246,7 @@ resource.labels.service_name="api-gateway"
 ```
 ---
 
-### Dica para Economizar Créditos do GCP até a Apresentação
+### Dica para Economizar Créditos do GCP
 Os 4 serviços do **Cloud Run** têm `min-instances=0` (custo zero quando ninguém está acessando), mas o **Cloud SQL** cobra por hora enquanto fica ligado.
 - **Para pausar o banco após testar:**
   ```bash
