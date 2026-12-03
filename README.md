@@ -290,7 +290,7 @@ pytest -v tests/test_flow.py
 
 ---
 
-## 7. Roteiro Rápido para Demonstração em Sala (Cloud Logging + Resiliência)
+## 7. Roteiro Rápido para Testar
 
 1. **Comprovação Zero VMs**: no Console do GCP, abrir **Compute Engine > Instâncias de VM** demonstrando lista vazia/desativada.
 2. **Demonstração de *Cold Start* (`min-instances=0`)**:
